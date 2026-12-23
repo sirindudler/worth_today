@@ -9,7 +9,7 @@
     "start": "next start",
     "lint": "next lint",
     "update-data": "node scripts/downloadData.js",
-    "test": "node --test tests/"
+    "test": "node --test \"tests/*.test.mjs\""
   },
   "repository": {
     "type": "git",
