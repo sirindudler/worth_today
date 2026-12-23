@@ -6,12 +6,14 @@ Worth Today calculates the real value of money over time using historical data f
 
 ## What it does
 
-- **Inflation adjustment** — uses the Consumer Price Index (CPI) to show what a dollar from any year is equivalent to today
-- **Treasury Bill returns** — compounds historical 3-month T-Bill rates year by year to show real investment growth
-- **Side-by-side comparison** — tells you by how much T-Bills beat (or lost to) inflation over your chosen period
-- **Historical data tables** — browse raw CPI and T-Bill rate data by year or month
+- **Inflation adjustment**: uses the Consumer Price Index (CPI) to show what an amount from any year since 1913 is equivalent to later, and the same step backwards
+- **Treasury Bill returns**: compounds the historical 3-month T-Bill rate month by month, for start years from 1933
+- **Return after inflation**: by how much T-Bills beat inflation or lost to it, in dollars, in percent and as a rate a year
+- **Same period for both**: a year stands for its end, so 1970 to 2020 is December 1970 to December 2020 for both figures. The latest year ends with the latest month both series have
+- **Links to a result**: the address follows the inputs (`?amount=500&from=1980&to=2020`) and can be copied or bookmarked
+- **Historical data tables**: browse the CPI and the T-Bill rate by year or month
 
-Data goes back to 1934 and is updated from [FRED](https://fred.stlouisfed.org/) (Federal Reserve Economic Data).
+How the figures are calculated, and what they leave out, is on the [How it works](https://sirindudler.github.io/worth_today/about) page.
 
 ## Stack
 
@@ -22,7 +24,7 @@ Data goes back to 1934 and is updated from [FRED](https://fred.stlouisfed.org/) 
 
 ## Running locally
 
-You'll need Node.js 18 or later.
+You'll need Node.js 22.18 or later (the tests run TypeScript directly).
 
 ```bash
 git clone https://github.com/sirindudler/worth_today.git
@@ -31,21 +33,30 @@ npm install
 npm run dev
 ```
 
-Open [http://localhost:3000](http://localhost:3000).
+Open [http://localhost:3000/worth_today](http://localhost:3000/worth_today).
+
+```bash
+npm test         # calculations and data download
+npm run build    # static site in out/
+```
 
 ## Updating the data
 
-Data is bundled at build time from `data/cpi.json` and `data/treasury-bills.json`. To pull the latest from FRED:
+The site is built from `data/cpi.json` and `data/treasury-bills.json`, one line a month.
+
+The deployment refreshes them by itself: it runs on every push to `main` and every Monday, downloads both series from FRED, and commits the months that are new. If FRED cannot be reached, the site is built from the files as they are.
+
+To do the same by hand:
 
 ```bash
 npm run update-data
 ```
 
-Then restart the dev server.
+The files are only replaced when both downloads are sound.
 
 ## Data sources
 
-| Dataset | Source | Series |
-|---|---|---|
-| Consumer Price Index | FRED | `CPIAUCSL` |
-| 3-Month Treasury Bill Rate | FRED | `TB3MS` |
+| Dataset | Source | Series | From |
+|---|---|---|---|
+| Consumer Price Index, CPI-U, not seasonally adjusted | FRED | [`CPIAUCNS`](https://fred.stlouisfed.org/series/CPIAUCNS) | January 1913 |
+| 3-Month Treasury Bill, secondary market rate | FRED | [`TB3MS`](https://fred.stlouisfed.org/series/TB3MS) | January 1934 |

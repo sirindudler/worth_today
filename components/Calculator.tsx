@@ -1,166 +1,165 @@
 'use client';
 
-import { useState, useEffect } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import CombinedChart from './CombinedChart';
-import { calculateComparison } from '@/lib/calculations';
-import { getDataRange } from '@/lib/dataLoader';
-
-interface YearlyInflation {
-  year: number;
-  cpi: number;
-  value: number;
-}
-
-interface YearlyReturn {
-  year: number;
-  rate: number;
-  value: number;
-}
-
-interface CalculationResult {
-  inflation: {
-    originalAmount: number;
-    adjustedValue: number;
-    inflationRate: number;
-    cpiStart: number;
-    cpiEnd: number;
-    startYear: number;
-    endYear: number;
-    yearByYear: YearlyInflation[];
-  };
-  investment: {
-    originalAmount: number;
-    finalValue: number;
-    totalReturn: number;
-    totalReturnPercentage: number;
-    averageRate: number;
-    startYear: number;
-    endYear: number;
-    yearByYear: YearlyReturn[];
-  };
-  comparison: {
-    realGain: number;
-    realGainPercentage: number;
-    investmentBeatsInflation: boolean;
-  };
-}
+import { validate } from '@/lib/calculations';
+import { calculate, formatMonth, limits } from '@/lib/dataLoader';
 
 interface CalculatorProps {
+  amount: number;
   startYear: number;
   endYear: number;
+  onAmountChange: (amount: number) => void;
   onStartYearChange: (year: number) => void;
   onEndYearChange: (year: number) => void;
+  /** Address of this page with the current inputs in it. */
+  shareUrl: () => string;
 }
 
-export default function Calculator({ startYear, endYear, onStartYearChange, onEndYearChange }: CalculatorProps) {
-  const currentYear = new Date().getFullYear();
-  const [amount, setAmount] = useState<number>(100);
+const money = (value: number) =>
+  new Intl.NumberFormat('en-US', {
+    style: 'currency',
+    currency: 'USD',
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  }).format(value);
 
-  const [startYearInput, setStartYearInput] = useState<string>(startYear.toString());
-  const [endYearInput, setEndYearInput] = useState<string>(endYear.toString());
+const percent = (value: number, digits = 1) =>
+  `${new Intl.NumberFormat('en-US', { minimumFractionDigits: digits, maximumFractionDigits: digits }).format(value)}%`;
 
-  const [result, setResult] = useState<CalculationResult | null>(null);
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+function duration(months: number): string {
+  const years = Math.floor(months / 12);
+  const rest = months % 12;
+  const parts = [];
+  if (years > 0) parts.push(`${years} ${years === 1 ? 'year' : 'years'}`);
+  if (rest > 0) parts.push(`${rest} ${rest === 1 ? 'month' : 'months'}`);
+  return parts.join(', ');
+}
 
-  const handleCalculate = () => {
-    setLoading(true);
-    setError(null);
+export default function Calculator({
+  amount,
+  startYear,
+  endYear,
+  onAmountChange,
+  onStartYearChange,
+  onEndYearChange,
+  shareUrl,
+}: CalculatorProps) {
+  // What is typed, which may be half a number. The parent only hears whole values.
+  const [amountInput, setAmountInput] = useState(String(amount));
+  const [startInput, setStartInput] = useState(String(startYear));
+  const [endInput, setEndInput] = useState(String(endYear));
+  const [copied, setCopied] = useState<'no' | 'yes' | 'failed'>('no');
+
+  useEffect(() => setAmountInput(String(amount)), [amount]);
+  useEffect(() => setStartInput(String(startYear)), [startYear]);
+  useEffect(() => setEndInput(String(endYear)), [endYear]);
+
+  const typedAmount = Number(amountInput);
+  const typedStart = Number(startInput);
+  const typedEnd = Number(endInput);
+  const error = validate(typedAmount, typedStart, typedEnd, limits);
+
+  const result = useMemo(() => calculate(amount, startYear, endYear), [amount, startYear, endYear]);
+
+  const changeAmount = (value: string) => {
+    setAmountInput(value);
+    const number = Number(value);
+    if (value !== '' && Number.isFinite(number) && number > 0) onAmountChange(number);
+  };
+
+  const changeYear = (value: string, set: (value: string) => void, report: (year: number) => void) => {
+    set(value);
+    const year = Number(value);
+    if (/^\d{4}$/.test(value) && year >= limits.minYear && year <= limits.maxYear) report(year);
+  };
+
+  const copyLink = async () => {
     try {
-      if (amount <= 0) { setError('Invalid amount.'); return; }
-      if (startYear >= endYear) { setError('Start year must be before end year.'); return; }
-      const dataRange = getDataRange();
-      if (startYear < dataRange.minYear || endYear > dataRange.maxYear) {
-        setError(`Years must be between ${dataRange.minYear} and ${dataRange.maxYear}.`);
-        return;
-      }
-      const result = calculateComparison(amount, startYear, endYear);
-      if (!result) { setError('Missing data for the specified years.'); return; }
-      setResult(result);
+      await navigator.clipboard.writeText(shareUrl());
+      setCopied('yes');
     } catch {
-      setError('An error occurred while calculating.');
-    } finally {
-      setLoading(false);
+      setCopied('failed');
     }
+    setTimeout(() => setCopied('no'), 2500);
   };
-
-  const handleStartYearChange = (value: string) => {
-    setStartYearInput(value);
-    const num = parseInt(value);
-    if (!isNaN(num) && num >= 1934 && num <= currentYear) {
-      onStartYearChange(num);
-    }
-  };
-
-  const handleEndYearChange = (value: string) => {
-    setEndYearInput(value);
-    const num = parseInt(value);
-    if (!isNaN(num) && num >= 1934 && num <= currentYear) {
-      onEndYearChange(num);
-    }
-  };
-
-  useEffect(() => {
-    handleCalculate();
-  }, [amount, startYear, endYear]);
-
-  const fmt = (value: number) =>
-    new Intl.NumberFormat('en-US', {
-      style: 'currency',
-      currency: 'USD',
-      minimumFractionDigits: 2,
-      maximumFractionDigits: 2,
-    }).format(value);
 
   const inputClass =
     'border-b-2 border-[var(--foreground)] bg-transparent text-[var(--foreground)] font-semibold outline-none text-xl w-24 text-center pb-0.5 focus:border-[var(--accent-inflation)] transition-colors';
 
+  const shown = error === null ? result : null;
+
   return (
     <div className="space-y-10">
-      {/* Fill-in-the-blank input */}
-      <div className="bg-[var(--card-bg)] border border-[var(--border)] rounded-sm p-8 md:p-10">
-        <p className="text-xl md:text-2xl font-light text-[var(--foreground)] leading-relaxed">
-          If you had{' '}
-          <span className="inline-flex items-baseline gap-1">
-            $<input
+      <div>
+        {/* Fill-in-the-blank input */}
+        <div className="bg-[var(--card-bg)] border border-[var(--border)] rounded-sm p-8 md:p-10">
+          <p className="text-xl md:text-2xl font-light text-[var(--foreground)] leading-relaxed">
+            If you had{' '}
+            <span className="inline-flex items-baseline gap-1">
+              $
+              <input
+                type="number"
+                min="0.01"
+                step="1"
+                inputMode="decimal"
+                aria-label="Amount in dollars"
+                value={amountInput}
+                onChange={(e) => changeAmount(e.target.value)}
+                className={inputClass}
+                style={{ width: '110px' }}
+              />
+            </span>{' '}
+            in{' '}
+            <input
               type="number"
-              min="0.01"
-              step="1"
-              value={amount}
-              onChange={(e) => setAmount(parseFloat(e.target.value) || 0)}
+              min={limits.minYear}
+              max={limits.maxYear - 1}
+              inputMode="numeric"
+              aria-label="Start year"
+              value={startInput}
+              onChange={(e) => changeYear(e.target.value, setStartInput, onStartYearChange)}
               className={inputClass}
-              style={{ width: '110px' }}
             />
-          </span>{' '}
-          in{' '}
-          <input
-            type="number"
-            min="1934"
-            max={currentYear}
-            value={startYearInput}
-            onChange={(e) => handleStartYearChange(e.target.value)}
-            className={inputClass}
-          />
-          , by{' '}
-          <input
-            type="number"
-            min="1934"
-            max={currentYear}
-            value={endYearInput}
-            onChange={(e) => handleEndYearChange(e.target.value)}
-            className={inputClass}
-          />{' '}
-          it would be worth...
-        </p>
+            , by{' '}
+            <input
+              type="number"
+              min={limits.minYear + 1}
+              max={limits.maxYear}
+              inputMode="numeric"
+              aria-label="End year"
+              value={endInput}
+              onChange={(e) => changeYear(e.target.value, setEndInput, onEndYearChange)}
+              className={inputClass}
+            />{' '}
+            it would be worth...
+          </p>
+        </div>
+
+        {/* What exactly is measured, and the link to this result */}
+        <div className="mt-3 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 text-sm text-[var(--secondary)]">
+          {error ? (
+            <p role="alert" className="text-[var(--accent-inflation)]">{error}</p>
+          ) : shown ? (
+            <p>
+              Measured from the end of {shown.startYear} to {formatMonth(shown.endMonth)}: {duration(shown.months)}.
+            </p>
+          ) : (
+            <p>No data for these years.</p>
+          )}
+          {shown && (
+            <button
+              type="button"
+              onClick={copyLink}
+              className="self-start sm:self-auto shrink-0 border border-[var(--border)] rounded-sm px-3 py-1.5 text-xs font-medium text-[var(--foreground)] hover:border-[var(--foreground)] transition-colors"
+            >
+              {copied === 'yes' ? 'Link copied' : copied === 'failed' ? 'Copy it from the address bar' : 'Copy link to this result'}
+            </button>
+          )}
+        </div>
       </div>
 
-      {/* Error */}
-      {error && (
-        <p className="text-sm text-[var(--accent-inflation)]">{error}</p>
-      )}
-
-      {/* Results */}
-      {result && !loading && (
+      {shown && (
         <>
           {/* Callout cards */}
           <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
@@ -172,15 +171,19 @@ export default function Calculator({ startYear, endYear, onStartYearChange, onEn
                 className="font-serif font-bold leading-none mb-4 break-words"
                 style={{ fontSize: 'clamp(2.5rem, 5vw, 4rem)', color: 'var(--accent-inflation)' }}
               >
-                {fmt(result.inflation.adjustedValue)}
+                {money(shown.inflation.finalValue)}
               </p>
               <p className="text-sm text-[var(--secondary)] leading-relaxed">
-                Inflation eroded{' '}
+                Prices {shown.inflation.totalPct >= 0 ? 'rose' : 'fell'}{' '}
+                <strong className="text-[var(--foreground)]">{percent(Math.abs(shown.inflation.totalPct))}</strong>,
+                which is{' '}
                 <strong className="text-[var(--foreground)]">
-                  {(100 - (result.inflation.originalAmount / result.inflation.adjustedValue) * 100).toFixed(1)}%
-                </strong>{' '}
-                of purchasing power.{' '}
-                Total inflation: {result.inflation.inflationRate.toFixed(1)}%.
+                  {percent(Math.abs(shown.inflation.annualPct), 2)} a year
+                </strong>
+                .
+                The other way round, {money(shown.amount)} of {formatMonth(shown.endMonth)} bought what{' '}
+                <strong className="text-[var(--foreground)]">{money(shown.inflation.backThenValue)}</strong> bought at
+                the end of {shown.startYear}.
               </p>
             </div>
 
@@ -188,64 +191,69 @@ export default function Calculator({ startYear, endYear, onStartYearChange, onEn
               <p className="text-xs font-semibold uppercase tracking-widest text-[var(--secondary)] mb-4">
                 Invested in Treasury Bills
               </p>
-              <p
-                className="font-serif font-bold leading-none mb-4 break-words"
-                style={{ fontSize: 'clamp(2.5rem, 5vw, 4rem)', color: 'var(--accent-tbill)' }}
-              >
-                {fmt(result.investment.finalValue)}
-              </p>
-              <p className="text-sm text-[var(--secondary)] leading-relaxed">
-                Compounding at an average{' '}
-                <strong className="text-[var(--foreground)]">
-                  {result.investment.averageRate.toFixed(2)}% annually
-                </strong>{' '}
-                over {result.investment.endYear - result.investment.startYear} years.
-                Total return: {result.investment.totalReturnPercentage.toFixed(1)}%.
-              </p>
+              {shown.tbill ? (
+                <>
+                  <p
+                    className="font-serif font-bold leading-none mb-4 break-words"
+                    style={{ fontSize: 'clamp(2.5rem, 5vw, 4rem)', color: 'var(--accent-tbill)' }}
+                  >
+                    {money(shown.tbill.finalValue)}
+                  </p>
+                  <p className="text-sm text-[var(--secondary)] leading-relaxed">
+                    A return of{' '}
+                    <strong className="text-[var(--foreground)]">{percent(shown.tbill.totalPct)}</strong>, which is{' '}
+                    <strong className="text-[var(--foreground)]">{percent(shown.tbill.annualPct, 2)} a year</strong>,
+                    from rolling over 3-month Treasury Bills and reinvesting the interest every month.
+                  </p>
+                </>
+              ) : (
+                <p className="text-sm text-[var(--secondary)] leading-relaxed">
+                  Treasury Bill rates are on record from January 1934. Choose{' '}
+                  <button
+                    type="button"
+                    onClick={() => onStartYearChange(limits.tbillMinYear)}
+                    className="underline text-[var(--foreground)]"
+                  >
+                    {limits.tbillMinYear}
+                  </button>{' '}
+                  or a later start year to see what the money would have earned.
+                </p>
+              )}
             </div>
           </div>
 
           {/* Verdict */}
-          <div
-            className="rounded-sm px-8 py-5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3"
-            style={{ background: 'var(--verdict-bg)' }}
-          >
-            <div>
-              <p className="text-xs uppercase tracking-widest mb-1" style={{ color: '#666' }}>
+          {shown.tbill && shown.real && (
+            <div className="rounded-sm px-8 py-5" style={{ background: 'var(--verdict-bg)' }}>
+              <p className="text-xs uppercase tracking-widest mb-1" style={{ color: '#888' }}>
                 Bottom line
               </p>
               <p
                 className="font-serif font-bold text-xl"
-                style={{ color: result.comparison.investmentBeatsInflation ? '#4ade80' : '#f87171' }}
+                style={{ color: shown.real.gain >= 0 ? '#4ade80' : '#f87171' }}
               >
-                {result.comparison.investmentBeatsInflation
-                  ? `T-Bills outran inflation by ${fmt(result.comparison.realGain)} (${result.comparison.realGainPercentage.toFixed(1)}%)`
-                  : `Inflation outpaced T-Bills by ${fmt(Math.abs(result.comparison.realGain))}`}
+                {shown.real.gain >= 0
+                  ? `T-Bills outran inflation by ${money(shown.real.gain)}`
+                  : `Inflation outpaced T-Bills by ${money(-shown.real.gain)}`}
+              </p>
+              <p className="text-sm mt-1" style={{ color: '#aaa' }}>
+                After inflation, the investment {shown.real.gain >= 0 ? 'gained' : 'lost'}{' '}
+                {percent(Math.abs(shown.real.totalPct))} in buying power, {percent(Math.abs(shown.real.annualPct), 2)} a
+                year.
               </p>
             </div>
-            <p className="text-sm font-serif italic" style={{ color: '#555' }}>
-              {result.inflation.startYear} – {result.inflation.endYear}
-            </p>
-          </div>
+          )}
 
-          {/* Combined chart */}
-          {result.inflation.yearByYear?.length > 0 && result.investment.yearByYear?.length > 0 && (
+          {/* Chart */}
+          {shown.inflation.points.length > 1 && (
             <div className="bg-[var(--card-bg)] border border-[var(--border)] rounded-sm p-8">
               <p className="text-xs font-semibold uppercase tracking-widest text-[var(--secondary)] mb-6">
-                {fmt(result.inflation.originalAmount)} invested in {result.inflation.startYear} — two paths to {result.inflation.endYear}
+                {money(shown.amount)} from the end of {shown.startYear} to {formatMonth(shown.endMonth)}
               </p>
-              <CombinedChart
-                inflationData={result.inflation.yearByYear.map(y => ({ year: y.year, value: y.value }))}
-                investmentData={result.investment.yearByYear.map(y => ({ year: y.year, value: y.value }))}
-                startingAmount={result.inflation.originalAmount}
-              />
+              <CombinedChart inflation={shown.inflation.points} tbill={shown.tbill ? shown.tbill.points : null} />
             </div>
           )}
         </>
-      )}
-
-      {loading && (
-        <p className="text-sm text-[var(--secondary)]">Calculating...</p>
       )}
     </div>
   );

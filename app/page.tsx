@@ -1,22 +1,67 @@
 'use client';
 
-import { useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import Calculator from '@/components/Calculator';
 import DataTables from '@/components/DataTables';
 import Link from 'next/link';
+import { validate } from '@/lib/calculations';
+import { formatMonth, lastCpiMonth, lastTbillMonth, limits } from '@/lib/dataLoader';
+
+const DEFAULT_AMOUNT = 100;
+const DEFAULT_START = 1970;
+// The latest year there is data for, not the year of the visitor's clock:
+// in January the new year has no data yet.
+const DEFAULT_END = limits.maxYear;
+
+function query(amount: number, startYear: number, endYear: number): string {
+  return `?amount=${amount}&from=${startYear}&to=${endYear}`;
+}
 
 export default function Home() {
-  const currentYear = new Date().getFullYear();
-  const [startYear, setStartYear] = useState(1970);
-  const [endYear, setEndYear] = useState(currentYear);
+  const [amount, setAmount] = useState(DEFAULT_AMOUNT);
+  const [startYear, setStartYear] = useState(DEFAULT_START);
+  const [endYear, setEndYear] = useState(DEFAULT_END);
+  const [addressRead, setAddressRead] = useState(false);
+
+  // A link like ?amount=500&from=1980&to=2020 opens with these inputs.
+  useEffect(() => {
+    const parameters = new URLSearchParams(window.location.search);
+    const linked = {
+      amount: Number(parameters.get('amount') ?? DEFAULT_AMOUNT),
+      from: Number(parameters.get('from') ?? DEFAULT_START),
+      to: Number(parameters.get('to') ?? DEFAULT_END),
+    };
+    if (validate(linked.amount, linked.from, linked.to, limits) === null) {
+      setAmount(linked.amount);
+      setStartYear(linked.from);
+      setEndYear(linked.to);
+    }
+    setAddressRead(true);
+  }, []);
+
+  // The address follows the inputs, so it can be copied or bookmarked at any
+  // time. With the inputs the page opens with, it stays bare.
+  useEffect(() => {
+    if (!addressRead) return;
+    const isDefault = amount === DEFAULT_AMOUNT && startYear === DEFAULT_START && endYear === DEFAULT_END;
+    const address = window.location.pathname + (isDefault ? '' : query(amount, startYear, endYear));
+    window.history.replaceState(null, '', address);
+  }, [addressRead, amount, startYear, endYear]);
+
+  const shareUrl = useCallback(
+    () => window.location.origin + window.location.pathname + query(amount, startYear, endYear),
+    [amount, startYear, endYear],
+  );
 
   return (
     <main className="min-h-screen bg-[var(--background)]">
-      <header className="border-b border-[var(--border)] px-8 py-5 flex items-baseline justify-between">
-        <span className="font-serif text-2xl font-bold text-[var(--foreground)]">Worth Today</span>
-        <span className="text-xs text-[var(--secondary)] tracking-widest uppercase">
-          <Link href="/about" className="hover:text-[var(--foreground)] transition-colors">
-            A historical money calculator
+      {/* Room on the right for the theme button, which sits fixed in that corner. */}
+      <header className="border-b border-[var(--border)] pl-8 pr-20 sm:pr-28 py-5 flex items-baseline justify-between gap-4">
+        <span className="font-serif text-2xl font-bold text-[var(--foreground)] whitespace-nowrap">Worth Today</span>
+        <span className="text-xs text-[var(--secondary)] tracking-widest uppercase flex items-baseline gap-6">
+          <span className="hidden md:inline">A historical money calculator</span>
+          <Link href="/about" className="text-[var(--foreground)] hover:underline whitespace-nowrap">
+            How it works
           </Link>
         </span>
       </header>
@@ -27,10 +72,13 @@ export default function Home() {
         </h1>
 
         <Calculator
+          amount={amount}
           startYear={startYear}
           endYear={endYear}
+          onAmountChange={setAmount}
           onStartYearChange={setStartYear}
           onEndYearChange={setEndYear}
+          shareUrl={shareUrl}
         />
 
         <div className="mt-20">
@@ -39,10 +87,12 @@ export default function Home() {
 
         <footer className="mt-16 pt-8 border-t border-[var(--border)] flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
           <p className="text-xs text-[var(--secondary)]">
-            Data sourced from FRED (Federal Reserve Economic Data) · CPI: Consumer Price Index · T-Bills: 3-Month Treasury Bill Rates
+            Data from FRED (Federal Reserve Economic Data) · Consumer Price Index through {formatMonth(lastCpiMonth)} ·
+            3-Month Treasury Bill rates through {formatMonth(lastTbillMonth)} ·{' '}
+            <Link href="/about" className="underline hover:text-[var(--foreground)]">How it is calculated</Link>
           </p>
-          <div className="flex items-center gap-4">
-            <span className="text-xs text-[var(--secondary)]">
+          <div className="flex items-center gap-4 shrink-0">
+            <span className="text-xs text-[var(--secondary)] whitespace-nowrap">
               by{' '}
               <a
                 href="https://sirindudler.com"
