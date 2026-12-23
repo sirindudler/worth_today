@@ -1,12 +1,7 @@
 'use client';
 
 import { useState, useMemo } from 'react';
-import {
-  getCPIDataByYear,
-  getCPIDataByMonth,
-  getTreasuryDataByYear,
-  getTreasuryDataByMonth,
-} from '@/lib/dataLoader';
+import { cpi, tbill, monthlyRows, yearlyRows } from '@/lib/dataLoader';
 
 type ViewMode = 'yearly' | 'monthly';
 
@@ -22,17 +17,9 @@ interface DataTablesProps {
 
 export default function DataTables({ startYear, endYear }: DataTablesProps) {
   const [viewMode, setViewMode] = useState<ViewMode>('yearly');
-  const yearRange = { start: startYear, end: endYear };
-
-  const cpiData = useMemo(() => {
-    if (viewMode === 'yearly') return getCPIDataByYear(yearRange.start, yearRange.end);
-    return getCPIDataByMonth(yearRange.start, yearRange.end);
-  }, [viewMode, yearRange]);
-
-  const treasuryData = useMemo(() => {
-    if (viewMode === 'yearly') return getTreasuryDataByYear(yearRange.start, yearRange.end);
-    return getTreasuryDataByMonth(yearRange.start, yearRange.end);
-  }, [viewMode, yearRange]);
+  const rows = viewMode === 'yearly' ? yearlyRows : monthlyRows;
+  const cpiData = useMemo(() => rows(cpi, startYear, endYear), [rows, startYear, endYear]);
+  const treasuryData = useMemo(() => rows(tbill, startYear, endYear), [rows, startYear, endYear]);
 
   const thClass = 'px-4 py-3 text-left text-xs font-semibold uppercase tracking-widest text-[var(--secondary)]';
   const tdClass = 'px-4 py-2.5 text-sm text-[var(--foreground)]';
@@ -73,7 +60,7 @@ export default function DataTables({ startYear, endYear }: DataTablesProps) {
           <div className="flex items-center gap-3 mb-3">
             <span className="w-2 h-2 rounded-full bg-[var(--accent-inflation)] flex-shrink-0"></span>
             <h3 className="text-xs font-semibold uppercase tracking-widest text-[var(--secondary)]">
-              Consumer Price Index (CPI)
+              Consumer Price Index{viewMode === 'yearly' ? ', average of the year' : ''}
             </h3>
           </div>
           <div className="border border-[var(--border)] rounded-sm overflow-hidden">
@@ -82,23 +69,25 @@ export default function DataTables({ startYear, endYear }: DataTablesProps) {
                 <thead className="sticky top-0 bg-[var(--card-bg)] border-b border-[var(--border)]">
                   <tr>
                     <th className={thClass}>{viewMode === 'monthly' ? 'Date' : 'Year'}</th>
-                    <th className={thClass + ' text-right'}>YoY Change</th>
+                    <th className={thClass + ' text-right'}>Index</th>
+                    <th className={thClass + ' text-right'}>{viewMode === 'monthly' ? 'Change on month' : 'Change on year'}</th>
                   </tr>
                 </thead>
                 <tbody className="bg-[var(--card-bg)] divide-y divide-[var(--border)]">
                   {cpiData.length === 0 ? (
                     <tr>
-                      <td colSpan={2} className={tdClass + ' py-8 text-center text-[var(--secondary)]'}>
+                      <td colSpan={3} className={tdClass + ' py-8 text-center text-[var(--secondary)]'}>
                         No data for this range
                       </td>
                     </tr>
                   ) : viewMode === 'yearly' ? (
                     cpiData.map((item: any, i: number) => {
                       const prev = cpiData[i - 1] as any;
-                      const change = prev ? ((item.cpi - prev.cpi) / prev.cpi) * 100 : null;
+                      const change = prev ? ((item.value - prev.value) / prev.value) * 100 : null;
                       return (
                         <tr key={item.year} className="hover:bg-[var(--background)] transition-colors">
                           <td className={tdClass}>{item.year}</td>
+                          <td className={tdClass + ' text-right tabular-nums'}>{item.value.toFixed(1)}</td>
                           <td className={tdClass + ' text-right tabular-nums'}>
                             {change === null ? (
                               <span className="text-[var(--secondary)]">—</span>
@@ -114,10 +103,11 @@ export default function DataTables({ startYear, endYear }: DataTablesProps) {
                   ) : (
                     cpiData.map((item: any, i: number) => {
                       const prev = cpiData[i - 1] as any;
-                      const change = prev ? ((item.cpi - prev.cpi) / prev.cpi) * 100 : null;
+                      const change = prev ? ((item.value - prev.value) / prev.value) * 100 : null;
                       return (
                         <tr key={item.date} className="hover:bg-[var(--background)] transition-colors">
                           <td className={tdClass}>{MONTH_NAMES[item.month - 1]} {item.year}</td>
+                          <td className={tdClass + ' text-right tabular-nums'}>{item.value.toFixed(1)}</td>
                           <td className={tdClass + ' text-right tabular-nums'}>
                             {change === null ? (
                               <span className="text-[var(--secondary)]">—</span>
@@ -142,7 +132,7 @@ export default function DataTables({ startYear, endYear }: DataTablesProps) {
           <div className="flex items-center gap-3 mb-3">
             <span className="w-2 h-2 rounded-full bg-[var(--accent-tbill)] flex-shrink-0"></span>
             <h3 className="text-xs font-semibold uppercase tracking-widest text-[var(--secondary)]">
-              3-Month Treasury Bill Rates
+              3-Month Treasury Bill rate{viewMode === 'yearly' ? ', average of the year' : ''}
             </h3>
           </div>
           <div className="border border-[var(--border)] rounded-sm overflow-hidden">
@@ -165,14 +155,14 @@ export default function DataTables({ startYear, endYear }: DataTablesProps) {
                     treasuryData.map((item: any) => (
                       <tr key={item.year} className="hover:bg-[var(--background)] transition-colors">
                         <td className={tdClass}>{item.year}</td>
-                        <td className={tdClass + ' text-right tabular-nums'}>{item.rate}%</td>
+                        <td className={tdClass + ' text-right tabular-nums'}>{item.value.toFixed(2)}%</td>
                       </tr>
                     ))
                   ) : (
                     treasuryData.map((item: any) => (
                       <tr key={item.date} className="hover:bg-[var(--background)] transition-colors">
                         <td className={tdClass}>{MONTH_NAMES[item.month - 1]} {item.year}</td>
-                        <td className={tdClass + ' text-right tabular-nums'}>{item.rate}%</td>
+                        <td className={tdClass + ' text-right tabular-nums'}>{item.value.toFixed(2)}%</td>
                       </tr>
                     ))
                   )}

@@ -1,96 +1,125 @@
+// Refreshes data/cpi.json and data/treasury-bills.json from FRED.
+//
+// Both series are downloaded and checked first. The files are only replaced
+// when both are sound, so a failed or half download never damages the data
+// the site is built from.
+//
+//   npm run update-data
+
 const fs = require('fs');
 const path = require('path');
-const https = require('https');
-
-// FRED API URLs for CSV downloads
-const CPI_URL = 'https://fred.stlouisfed.org/graph/fredgraph.csv?id=CPIAUCSL';
-const TBILL_URL = 'https://fred.stlouisfed.org/graph/fredgraph.csv?id=TB3MS';
 
 const DATA_DIR = path.join(__dirname, '..', 'data');
 
-// Ensure data directory exists
-if (!fs.existsSync(DATA_DIR)) {
-  fs.mkdirSync(DATA_DIR, { recursive: true });
+const SERIES = [
+  {
+    id: 'CPIAUCNS',
+    file: 'cpi.json',
+    name: 'Consumer Price Index for All Urban Consumers, not seasonally adjusted (1982-84 = 100)',
+    firstMonth: '1913-01',
+  },
+  {
+    id: 'TB3MS',
+    file: 'treasury-bills.json',
+    name: '3-Month Treasury Bill secondary market rate, monthly average, percent a year',
+    firstMonth: '1934-01',
+  },
+];
+
+async function download(id) {
+  const url = `https://fred.stlouisfed.org/graph/fredgraph.csv?id=${id}`;
+  const response = await fetch(url, { signal: AbortSignal.timeout(60_000) });
+  if (!response.ok) {
+    throw new Error(`${id}: FRED answered ${response.status}`);
+  }
+  return response.text();
 }
 
-function downloadFile(url, filename) {
-  return new Promise((resolve, reject) => {
-    console.log(`Downloading ${filename}...`);
-
-    https.get(url, (response) => {
-      if (response.statusCode !== 200) {
-        reject(new Error(`Failed to download ${filename}: ${response.statusCode}`));
-        return;
-      }
-
-      const filePath = path.join(DATA_DIR, filename);
-      const fileStream = fs.createWriteStream(filePath);
-
-      response.pipe(fileStream);
-
-      fileStream.on('finish', () => {
-        fileStream.close();
-        console.log(`✓ Downloaded ${filename}`);
-        resolve(filePath);
-      });
-    }).on('error', (err) => {
-      reject(err);
-    });
-  });
-}
-
-function csvToJson(csvFilePath, outputFilename) {
-  return new Promise((resolve, reject) => {
-    try {
-      console.log(`Converting ${path.basename(csvFilePath)} to JSON...`);
-
-      const csvData = fs.readFileSync(csvFilePath, 'utf-8');
-      const lines = csvData.trim().split('\n');
-      const headers = lines[0].split(',');
-
-      const jsonData = [];
-
-      for (let i = 1; i < lines.length; i++) {
-        const values = lines[i].split(',');
-        const obj = {};
-
-        headers.forEach((header, index) => {
-          obj[header.trim()] = values[index] ? values[index].trim() : null;
-        });
-
-        jsonData.push(obj);
-      }
-
-      const outputPath = path.join(DATA_DIR, outputFilename);
-      fs.writeFileSync(outputPath, JSON.stringify(jsonData, null, 2));
-      console.log(`✓ Converted to ${outputFilename}`);
-
-      resolve(outputPath);
-    } catch (err) {
-      reject(err);
+// "observation_date,CPIAUCNS\n1913-01-01,9.8\n..." -> { "1913-01": 9.8, ... }
+// FRED writes a missing month as "." or leaves it empty; such months are left out.
+function parse(csv, id) {
+  const lines = csv.trim().split(/\r?\n/);
+  const header = lines[0].split(',').map((cell) => cell.trim());
+  if (header.length !== 2 || header[1] !== id) {
+    throw new Error(`${id}: unexpected header "${lines[0]}"`);
+  }
+  const observations = {};
+  for (const line of lines.slice(1)) {
+    const [date, value] = line.split(',').map((cell) => cell.trim());
+    if (!/^\d{4}-\d{2}-01$/.test(date)) {
+      throw new Error(`${id}: unexpected date "${date}"`);
     }
-  });
+    if (value === '' || value === '.') continue;
+    const number = Number(value);
+    if (!Number.isFinite(number)) {
+      throw new Error(`${id}: unexpected value "${value}" for ${date}`);
+    }
+    observations[date.slice(0, 7)] = number;
+  }
+  return observations;
 }
 
-async function main() {
+function readExisting(file) {
   try {
-    console.log('=== Downloading Historical Economic Data from FRED ===\n');
-
-    // Download CPI data
-    const cpiCsvPath = await downloadFile(CPI_URL, 'cpi.csv');
-    await csvToJson(cpiCsvPath, 'cpi.json');
-
-    // Download Treasury Bill data
-    const tbillCsvPath = await downloadFile(TBILL_URL, 'treasury-bills.csv');
-    await csvToJson(tbillCsvPath, 'treasury-bills.json');
-
-    console.log('\n✓ All data downloaded and converted successfully!');
-    console.log(`\nData saved to: ${DATA_DIR}`);
-
-  } catch (error) {
-    console.error('Error:', error.message);
-    process.exit(1);
+    return JSON.parse(fs.readFileSync(path.join(DATA_DIR, file), 'utf-8')).observations || {};
+  } catch {
+    return {};
   }
 }
 
-main();
+// A download is accepted when it starts where the series starts and holds at
+// least as many months as the file it replaces.
+function check(series, observations) {
+  const months = Object.keys(observations).sort();
+  if (months[0] !== series.firstMonth) {
+    throw new Error(`${series.id}: starts in ${months[0]}, expected ${series.firstMonth}`);
+  }
+  const existing = Object.keys(readExisting(series.file)).length;
+  if (months.length < existing) {
+    throw new Error(`${series.id}: only ${months.length} months, the current file has ${existing}`);
+  }
+  return months;
+}
+
+// One month per line, so a refresh shows up in git as the added months.
+function serialize(series, observations, months) {
+  const rows = months.map((month) => `    "${month}": ${observations[month]}`);
+  return [
+    '{',
+    `  "series": ${JSON.stringify(series.id)},`,
+    `  "name": ${JSON.stringify(series.name)},`,
+    `  "source": ${JSON.stringify(`https://fred.stlouisfed.org/series/${series.id}`)},`,
+    '  "observations": {',
+    rows.join(',\n'),
+    '  }',
+    '}',
+    '',
+  ].join('\n');
+}
+
+async function main() {
+  const results = [];
+  for (const series of SERIES) {
+    const observations = parse(await download(series.id), series.id);
+    const months = check(series, observations);
+    results.push({ series, text: serialize(series, observations, months), months });
+  }
+  for (const { series, text, months } of results) {
+    const target = path.join(DATA_DIR, series.file);
+    const changed = !fs.existsSync(target) || fs.readFileSync(target, 'utf-8') !== text;
+    if (changed) fs.writeFileSync(target, text);
+    console.log(
+      `${series.id}: ${months[0]} to ${months[months.length - 1]}, ${months.length} months, ` +
+        (changed ? 'updated' : 'unchanged'),
+    );
+  }
+}
+
+if (require.main === module) {
+  main().catch((error) => {
+    console.error(`Data not updated: ${error.message}`);
+    process.exit(1);
+  });
+}
+
+module.exports = { parse, serialize, SERIES };
